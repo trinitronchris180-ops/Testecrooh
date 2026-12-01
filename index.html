@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=192, height=192, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Painel LED 192x192 - Blumenau SC</title>
+    <style>
+        /* Reset estrito e alinhamento no canto superior esquerdo (0,0) para NovaStar TB40 */
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        html, body {
+            width: 100%;
+            height: 100%;
+            background-color: #000000;
+            overflow: hidden;
+            font-family: 'Arial Black', Impact, system-ui, -apple-system, sans-serif;
+            color: #ffffff;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        body.idle-cursor {
+            cursor: none;
+        }
+
+        /* Palco cravado exatamente em 192x192 pixels no canto superior esquerdo */
+        #led-frame {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 192px;
+            height: 192px;
+            overflow: hidden;
+            background-color: #000000;
+        }
+
+        /* Canvas exato 192x192px */
+        #weather-canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 192px;
+            height: 192px;
+            z-index: 1;
+            display: block;
+        }
+
+        /* Vinheta leve para dar contraste aos LEDs SMD sem escurecer demais */
+        .led-vignette {
+            position: absolute;
+            inset: 0;
+            z-index: 2;
+            background: radial-gradient(circle at center, rgba(0, 0, 0, 0.08) 0%, rgba(0, 0, 0, 0.52) 100%);
+            pointer-events: none;
+        }
+
+        /* Telas alternadas (Clima e Hora) */
+        .slide-screen {
+            position: absolute;
+            inset: 0;
+            z-index: 10;
+            width: 192px;
+            height: 192px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: space-between;
+            text-align: center;
+            padding: 14px 6px 15px 6px;
+            opacity: 0;
+            transform: scale(0.94);
+            transition: opacity 0.65s ease, transform 0.65s ease;
+            pointer-events: none;
+        }
+
+        .slide-screen.active {
+            opacity: 1;
+            transform: scale(1);
+            pointer-events: auto;
+        }
+
+        /* Sombra nítida de alto contraste para pitch de LED */
+        .led-shadow {
+            text-shadow:
+                0 2px 6px rgba(0, 0, 0, 0.95),
+                1px 1px 0px rgba(0, 0, 0, 0.95),
+                -1px -1px 0px rgba(0, 0, 0, 0.95),
+                1px -1px 0px rgba(0, 0, 0, 0.95),
+                -1px 1px 0px rgba(0, 0, 0, 0.95);
+        }
+
+        /* Tipografia calibrada ao pixel para 192x192 */
+        .top-label {
+            font-size: 15px;
+            font-weight: 900;
+            letter-spacing: 0.06em;
+            line-height: 1.1;
+            text-transform: uppercase;
+            background: rgba(0, 0, 0, 0.45);
+            padding: 3px 9px;
+            border-radius: 999px;
+            border: 1px solid rgba(255, 255, 255, 0.22);
+            white-space: nowrap;
+        }
+
+        .hero-temp {
+            font-size: 74px;
+            font-weight: 900;
+            line-height: 0.92;
+            letter-spacing: -0.04em;
+            font-variant-numeric: tabular-nums;
+            margin-left: 6px; /* Compensa visualmente o símbolo de grau */
+        }
+
+        .hero-clock {
+            font-size: 58px;
+            font-weight: 900;
+            line-height: 0.95;
+            letter-spacing: -0.03em;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .bottom-condition {
+            font-size: 17px;
+            font-weight: 900;
+            line-height: 1.1;
+            letter-spacing: 0.03em;
+            text-transform: uppercase;
+            white-space: nowrap;
+        }
+
+        .bottom-sub {
+            font-size: 13px;
+            font-weight: 800;
+            line-height: 1.1;
+            letter-spacing: 0.05em;
+            text-transform: uppercase;
+            opacity: 0.95;
+            white-space: nowrap;
+        }
+
+        /* Dois pontos do relógio pulsando */
+        @keyframes pulseColon {
+            0%, 100% { opacity: 1; }
+            50% { opacity: 0.25; }
+        }
+        .colon-blink {
+            animation: pulseColon 1.1s infinite ease-in-out;
+        }
+
+        /* Barra de progresso discreta de 2px na base */
+        #progress-bar {
+            position: absolute;
+            bottom: 0;
+            left: 0;
+            height: 2px;
+            background: rgba(255, 255, 255, 0.7);
+            z-index: 20;
+            width: 0%;
+        }
+
+        /* Mini painel de teste oculto (aparece apenas ao mover o mouse sobre os 192x192px) */
+        #test-controls {
+            position: absolute;
+            bottom: 4px;
+            left: 3px;
+            right: 3px;
+            z-index: 50;
+            background: rgba(0, 0, 0, 0.85);
+            border: 1px solid rgba(255, 255, 255, 0.28);
+            border-radius: 6px;
+            padding: 3px 2px;
+            display: flex;
+            justify-content: space-around;
+            align-items: center;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.25s ease;
+        }
+
+        #test-controls.visible {
+            opacity: 1;
+            pointer-events: auto;
+        }
+
+        .ctrl-btn {
+            background: rgba(255, 255, 255, 0.14);
+            color: #ffffff;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            border-radius: 4px;
+            width: 26px;
+            height: 22px;
+            font-size: 12px;
+            line-height: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            padding: 0;
+        }
+
+        .ctrl-btn.active-mode {
+            background: #2563eb;
+            border-color: #93c5fd;
+        }
+    </style>
+</head>
+<body class="idle-cursor">
+
+    <!-- Container fixo de 192x192px alinhado em top:0, left:0 -->
+    <div id="led-frame">
+        <canvas id="weather-canvas" width="192" height="192"></canvas>
+        <div class="led-vignette"></div>
+
+        <!-- TELA 1: TEMPERATURA E CLIMA -->
+        <section id="screen-weather" class="slide-screen active" aria-label="Temperatura em Blumenau">
+            <div class="top-label led-shadow">BLUMENAU</div>
+            <div id="temp-display" class="hero-temp led-shadow">--°</div>
+            <div id="condition-display" class="bottom-condition led-shadow">CARREGANDO</div>
+        </section>
+
+        <!-- TELA 2: HORA E DATA -->
+        <section id="screen-clock" class="slide-screen" aria-label="Horário em Blumenau">
+            <div id="date-display" class="top-label led-shadow">TER • 01/12</div>
+            <div id="clock-display" class="hero-clock led-shadow">
+                <span id="clock-hours">00</span><span class="colon-blink">:</span><span id="clock-minutes">00</span>
+            </div>
+            <div class="bottom-sub led-shadow">BLUMENAU - SC</div>
+        </section>
+
+        <!-- Indicador de tempo da alternância -->
+        <div id="progress-bar"></div>
+
+        <!-- Botões compactos de teste (somem em 3s sem mover o mouse) -->
+        <div id="test-controls" role="toolbar" aria-label="Testar Clima">
+            <button class="ctrl-btn active-mode" data-sim="auto" title="Ao Vivo">A</button>
+            <button class="ctrl-btn" data-sim="sunny" title="Sol">☀</button>
+            <button class="ctrl-btn" data-sim="cloudy" title="Nublado">☁</button>
+            <button class="ctrl-btn" data-sim="light_rain" title="Chuva Fraca">🌧</button>
+            <button class="ctrl-btn" data-sim="heavy_rain" title="Chuva Forte">⛈</button>
+            <button class="ctrl-btn" data-sim="night" title="Noite">🌙</button>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * CONFIGURAÇÕES PARA PAINEL DE LED 192x192px - BLUMENAU / SC
+         */
+        const SIZE = 192;
+        const CONFIG = {
+            lat: -26.9194,
+            lon: -49.0661,
+            timezone: 'America/Sao_Paulo',
+            switchIntervalMs: 6000,     // Alterna a cada 6 segundos exatos
+            weatherRefreshMs: 600000,   // Atualiza clima a cada 10 minutos
+            cacheKey: 'blumenau_led_192_cache'
+        };
+
+        const state = {
+            activeScreen: 'weather',
+            simulationMode: 'auto',
+            weather: {
+                temp: 27,
+                conditionText: 'ENSOLARADO',
+                visualType: 'sunny' // 'sunny' | 'night' | 'cloudy' | 'light_rain' | 'heavy_rain'
+            },
+            lastSwitchTime: performance.now()
+        };
+
+        const dom = {
+            ledFrame: document.getElementById('led-frame'),
+            screenWeather: document.getElementById('screen-weather'),
+            screenClock: document.getElementById('screen-clock'),
+            tempDisplay: document.getElementById('temp-display'),
+            conditionDisplay: document.getElementById('condition-display'),
+            clockHours: document.getElementById('clock-hours'),
+            clockMinutes: document.getElementById('clock-minutes'),
+            dateDisplay: document.getElementById('date-display'),
+            progressBar: document.getElementById('progress-bar'),
+            testControls: document.getElementById('test-controls')
+        };
+
+        /**
+         * TRADUÇÃO DOS CÓDIGOS METEOROLÓGICOS WMO (OPEN-METEO)
+         */
+        function interpretWeatherCode(code, isDay) {
+            if (code === 0 || code === 1) {
+                return {
+                    label: isDay ? 'SOL' : 'NOITE LIMPA',
+                    visual: isDay ? 'sunny' : 'night'
+                };
+            }
+            if (code === 2 || code === 3 || code === 45 || code === 48) {
+                return {
+                    label: code === 45 || code === 48 ? 'NEBLINA' : 'NUBLADO',
+                    visual: 'cloudy'
+                };
+            }
+            // Chuva fraca / Garoa
+            if ([51, 53, 55, 56, 57, 61, 80].includes(code)) {
+                return {
+                    label: 'CHUVA FRACA',
+                    visual: 'light_rain'
+                };
+            }
+            // Chuva forte / Tempestade
+            if ([63, 65, 66, 67, 81, 82, 95, 96, 99].includes(code)) {
+                return {
+                    label: code >= 95 ? 'TEMPESTADE' : 'CHUVA FORTE',
+                    visual: 'heavy_rain'
+                };
+            }
+            return {
+                label: isDay ? 'SOL' : 'NOITE LIMPA',
+                visual: isDay ? 'sunny' : 'night'
+            };
+        }
+
+        /**
+         * BUSCA CLIMA ATUAL DE BLUMENAU VIA OPEN-METEO
+         */
+        async function fetchBlumenauWeather() {
+            if (state.simulationMode !== 'auto') return;
+
+            const url = `https://api.open-meteo.com/v1/forecast?latitude=${CONFIG.lat}&longitude=${CONFIG.lon}&current=temperature_2m,is_day,weather_code&timezone=America%2FSao_Paulo`;
+
+            try {
+                const response = await fetch(url, { cache: 'no-store' });
+                if (!response.ok) throw new Error('Erro HTTP');
+                const data = await response.json();
+                const current = data.current;
+                const interpreted = interpretWeatherCode(current.weather_code, current.is_day === 1);
+
+                state.weather = {
+                    temp: Math.round(current.temperature_2m),
+                    conditionText: interpreted.label,
+                    visualType: interpreted.visual
+                };
+
+                try {
+                    localStorage.setItem(CONFIG.cacheKey, JSON.stringify(state.weather));
+                } catch (e) {}
+
+                updateWeatherUI();
+            } catch (err) {
+                loadCachedWeather();
+            }
+        }
+
+        function loadCachedWeather() {
+            try {
+                const saved = localStorage.getItem(CONFIG.cacheKey);
+                if (saved) {
+                    state.weather = JSON.parse(saved);
+                }
+            } catch (e) {}
+            updateWeatherUI();
+        }
+
+        function updateWeatherUI() {
+            dom.tempDisplay.textContent = `${state.weather.temp}°`;
+            dom.conditionDisplay.textContent = state.weather.conditionText;
+            syncParticles(state.weather.visualType);
+        }
+
+        /**
+         * RELÓGIO E DATA DE BLUMENAU (FORMATO COMPACTO: "TER • 01/12")
+         */
+        function updateClock() {
+            const now = new Date();
+
+            const timeParts = new Intl.DateTimeFormat('pt-BR', {
+                timeZone: CONFIG.timezone,
+                hour: '2-digit',
+                minute: '2-digit',
+                hour12: false
+            }).formatToParts(now);
+
+            const hour = timeParts.find(p => p.type === 'hour')?.value || '00';
+            const minute = timeParts.find(p => p.type === 'minute')?.value || '00';
+
+            dom.clockHours.textContent = hour;
+            dom.clockMinutes.textContent = minute;
+
+            const weekdayRaw = new Intl.DateTimeFormat('pt-BR', {
+                timeZone: CONFIG.timezone,
+                weekday: 'short'
+            }).format(now).replace('.', '').toUpperCase();
+
+            const day = new Intl.DateTimeFormat('pt-BR', {
+                timeZone: CONFIG.timezone,
+                day: '2-digit'
+            }).format(now);
+
+            const month = new Intl.DateTimeFormat('pt-BR', {
+                timeZone: CONFIG.timezone,
+                month: '2-digit'
+            }).format(now);
+
+            dom.dateDisplay.textContent = `${weekdayRaw} • ${day}/${month}`;
+        }
+
+        /**
+         * ALTERNÂNCIA ENTRE TEMPERATURA E HORA A CADA 6 SEGUNDOS
+         */
+        function switchScreen(forceTarget) {
+            state.activeScreen = forceTarget || (state.activeScreen === 'weather' ? 'clock' : 'weather');
+            state.lastSwitchTime = performance.now();
+
+            if (state.activeScreen === 'weather') {
+                dom.screenWeather.classList.add('active');
+                dom.screenClock.classList.remove('active');
+            } else {
+                dom.screenClock.classList.add('active');
+                dom.screenWeather.classList.remove('active');
+            }
+        }
+
+        /**
+         * MOTOR GRÁFICO CANVAS CALIBRADO EXATAMENTE PARA 192x192 PIXELS
+         */
+        const canvas = document.getElementById('weather-canvas');
+        const ctx = canvas.getContext('2d');
+        canvas.width = SIZE;
+        canvas.height = SIZE;
+
+        let particles = [];
+        let clouds = [];
+        let sunAngle = 0;
+        let lightningAlpha = 0;
+        let nextLightningTime = performance.now() + 2500;
+
+        function syncParticles(type) {
+            particles = [];
+            clouds = [];
+            lightningAlpha = 0;
+
+            if (type === 'sunny') {
+                // Pequenos brilhos solares flutuando
+                for (let i = 0; i < 16; i++) {
+                    particles.push({
+                        x: Math.random() * SIZE,
+                        y: Math.random() * SIZE,
+                        r: 1 + Math.random() * 1.8,
+                        vx: (Math.random() - 0.5) * 0.25,
+                        vy: -0.15 - Math.random() * 0.25,
+                        alpha: 0.3 + Math.random() * 0.5
+                    });
+                }
+            } else if (type === 'night') {
+                // Estrelas proporcionais ao painel 192x192
+                for (let i = 0; i < 28; i++) {
+                    particles.push({
+                        x: Math.random() * SIZE,
+                        y: Math.random() * (SIZE * 0.85),
+                        r: 0.8 + Math.random() * 1.2,
+                        phase: Math.random() * Math.PI * 2,
+                        speed: 0.03 + Math.random() * 0.04
+                    });
+                }
+            } else if (type === 'cloudy') {
+                // Nuvens proporcionais a 192px
+                for (let i = 0; i < 6; i++) {
+                    clouds.push({
+                        x: Math.random() * SIZE,
+                        y: 25 + Math.random() * 130,
+                        r: 36 + Math.random() * 28,
+                        vx: 0.18 + Math.random() * 0.25,
+                        alpha: 0.22
+                    });
+                }
+            } else if (type === 'light_rain') {
+                // Chuva fraca: gotas finas e leves
+                for (let i = 0; i < 28; i++) {
+                    particles.push({
+                        x: Math.random() * SIZE,
+                        y: Math.random() * SIZE,
+                        len: 7 + Math.random() * 6,
+                        vy: 3.2 + Math.random() * 1.8,
+                        vx: -0.4,
+                        alpha: 0.45 + Math.random() * 0.35,
+                        width: 1.1
+                    });
+                }
+            } else if (type === 'heavy_rain') {
+                // Chuva forte: gotas densas, rápidas e inclinadas
+                for (let i = 0; i < 85; i++) {
+                    particles.push({
+                        x: Math.random() * (SIZE + 40),
+                        y: Math.random() * SIZE,
+                        len: 12 + Math.random() * 10,
+                        vy: 7.5 + Math.random() * 4.5,
+                        vx: -2.4 - Math.random() * 1.2,
+                        alpha: 0.6 + Math.random() * 0.35,
+                        width: 1.7
+                    });
+                }
+            }
+        }
+
+        function drawGradientBg(type) {
+            const grad = ctx.createLinearGradient(0, 0, 60, SIZE);
+
+            if (type === 'sunny') {
+                grad.addColorStop(0, '#0284c7');
+                grad.addColorStop(0.55, '#0369a1');
+                grad.addColorStop(1, '#d97706');
+            } else if (type === 'night') {
+                grad.addColorStop(0, '#020617');
+                grad.addColorStop(0.6, '#0f172a');
+                grad.addColorStop(1, '#1e1b4b');
+            } else if (type === 'cloudy') {
+                grad.addColorStop(0, '#1e293b');
+                grad.addColorStop(0.55, '#334155');
+                grad.addColorStop(1, '#0f172a');
+            } else if (type === 'light_rain') {
+                grad.addColorStop(0, '#0f172a');
+                grad.addColorStop(0.6, '#1e3a5f');
+                grad.addColorStop(1, '#090d16');
+            } else if (type === 'heavy_rain') {
+                grad.addColorStop(0, '#030712');
+                grad.addColorStop(0.55, '#111827');
+                grad.addColorStop(1, '#1e1b4b');
+            }
+
+            ctx.fillStyle = grad;
+            ctx.fillRect(0, 0, SIZE, SIZE);
+        }
+
+        function renderCanvas(now) {
+            const type = state.weather.visualType;
+            drawGradientBg(type);
+
+            // 1. Sol com raios suaves girando no canto superior direito
+            if (type === 'sunny') {
+                sunAngle += 0.004;
+                const sunX = 160;
+                const sunY = 30;
+
+                const sunGlow = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 130);
+                sunGlow.addColorStop(0, 'rgba(254, 240, 138, 0.95)');
+                sunGlow.addColorStop(0.22, 'rgba(250, 204, 21, 0.55)');
+                sunGlow.addColorStop(0.6, 'rgba(245, 158, 11, 0.16)');
+                sunGlow.addColorStop(1, 'rgba(245, 158, 11, 0)');
+                ctx.fillStyle = sunGlow;
+                ctx.fillRect(0, 0, SIZE, SIZE);
+
+                // Raios giratórios
+                ctx.save();
+                ctx.translate(sunX, sunY);
+                ctx.rotate(sunAngle);
+                for (let i = 0; i < 10; i++) {
+                    ctx.rotate((Math.PI * 2) / 10);
+                    const rayGrad = ctx.createLinearGradient(0, 0, 150, 0);
+                    rayGrad.addColorStop(0, 'rgba(254, 249, 195, 0.28)');
+                    rayGrad.addColorStop(1, 'rgba(254, 249, 195, 0)');
+                    ctx.fillStyle = rayGrad;
+                    ctx.beginPath();
+                    ctx.moveTo(0, -4);
+                    ctx.lineTo(150, -18);
+                    ctx.lineTo(150, 18);
+                    ctx.lineTo(0, 4);
+                    ctx.closePath();
+                    ctx.fill();
+                }
+                ctx.restore();
+
+                particles.forEach(p => {
+                    p.x += p.vx;
+                    p.y += p.vy;
+                    if (p.y < -4) p.y = SIZE + 4;
+                    if (p.x < -4) p.x = SIZE + 4;
+                    if (p.x > SIZE + 4) p.x = -4;
+
+                    ctx.beginPath();
+                    ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+                    ctx.fillStyle = `rgba(254, 240, 138, ${p.alpha})`;
+                    ctx.fill();
+                });
+            }
+
+            // 2. Noite limpa com lua crescente e estrelas piscando
+            if (type === 'night') {
+                // Lua crescente no canto superior direito
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(158, 34, 14, 0, Math.PI * 2);
+                ctx.fillStyle = 'rgba(241, 245, 249, 0.88)';
+                ctx.fill();
+                ctx.globalCompositeOperation = 'source-atop';
+                ctx.beginPath();
+                ctx.arc(152, 30, 13, 0, Math.PI * 2);
+                ctx.fillStyle = '#091024';
+                ctx.fill();
+                ctx.restore();
+
+                particles.forEach(s => {
+                    s.phase += s.speed;
+                    const alpha = 0.25 + ((Math.sin(s.phase) + 1) / 2) * 0.75;
+                    ctx.beginPath();
+                    ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+                    ctx.fillStyle = `rgba(255, 255, 255, ${alpha})`;
+                    ctx.fill();
+                });
+            }
+
+            // 3. Nublado com nuvens suaves
+            if (type === 'cloudy') {
+                clouds.forEach(c => {
+                    c.x += c.vx;
+                    if (c.x - c.r > SIZE) c.x = -c.r;
+
+                    const cg = ctx.createRadialGradient(c.x, c.y, c.r * 0.1, c.x, c.y, c.r);
+                    cg.addColorStop(0, `rgba(226, 232, 240, ${c.alpha})`);
+                    cg.addColorStop(0.65, `rgba(148, 163, 184, ${c.alpha * 0.45})`);
+                    cg.addColorStop(1, 'rgba(148, 163, 184, 0)');
+                    ctx.fillStyle = cg;
+                    ctx.beginPath();
+                    ctx.arc(c.x, c.y, c.r, 0, Math.PI * 2);
+                    ctx.fill();
+                });
+            }
+
+            // 4. Chuva Fraca e Chuva Forte
+            if (type === 'light_rain' || type === 'heavy_rain') {
+                ctx.lineCap = 'round';
+                particles.forEach(d => {
+                    d.x += d.vx;
+                    d.y += d.vy;
+
+                    if (d.y > SIZE + 12) {
+                        d.y = -12;
+                        d.x = Math.random() * (SIZE + 35);
+                    }
+                    if (d.x < -15) {
+                        d.x = SIZE + 15;
+                    }
+
+                    ctx.strokeStyle = type === 'heavy_rain'
+                        ? `rgba(186, 230, 253, ${d.alpha})`
+                        : `rgba(125, 211, 252, ${d.alpha})`;
+                    ctx.lineWidth = d.width;
+                    ctx.beginPath();
+                    ctx.moveTo(d.x, d.y);
+                    ctx.lineTo(d.x + d.vx * 1.4, d.y + d.len);
+                    ctx.stroke();
+                });
+
+                // Clarão de relâmpago na chuva forte
+                if (type === 'heavy_rain') {
+                    if (now > nextLightningTime) {
+                        lightningAlpha = 0.55 + Math.random() * 0.3;
+                        nextLightningTime = now + 4000 + Math.random() * 6500;
+                    }
+                    if (lightningAlpha > 0.01) {
+                        ctx.fillStyle = `rgba(224, 242, 254, ${lightningAlpha})`;
+                        ctx.fillRect(0, 0, SIZE, SIZE);
+                        lightningAlpha *= 0.82;
+                    }
+                }
+            }
+        }
+
+        /**
+         * LOOP PRINCIPAL
+         */
+        function mainLoop(now) {
+            const elapsed = now - state.lastSwitchTime;
+            const pct = Math.min(100, (elapsed / CONFIG.switchIntervalMs) * 100);
+            dom.progressBar.style.width = `${pct}%`;
+
+            if (elapsed >= CONFIG.switchIntervalMs) {
+                switchScreen();
+            }
+
+            renderCanvas(now);
+            requestAnimationFrame(mainLoop);
+        }
+
+        /**
+         * CONTROLES DE TESTE OCULTOS (SOMEM APÓS 3 SEGUNDOS SEM MEXER O MOUSE)
+         */
+        let hideTimer = null;
+        function showControlsTemporarily() {
+            document.body.classList.remove('idle-cursor');
+            dom.testControls.classList.add('visible');
+
+            clearTimeout(hideTimer);
+            hideTimer = setTimeout(() => {
+                dom.testControls.classList.remove('visible');
+                document.body.classList.add('idle-cursor');
+            }, 3000);
+        }
+
+        dom.ledFrame.addEventListener('mousemove', showControlsTemporarily);
+        dom.ledFrame.addEventListener('touchstart', showControlsTemporarily);
+
+        document.querySelectorAll('[data-sim]').forEach(btn => {
+            btn.addEventListener('click', (e) => {
+                document.querySelectorAll('[data-sim]').forEach(b => b.classList.remove('active-mode'));
+                e.currentTarget.classList.add('active-mode');
+
+                const mode = e.currentTarget.getAttribute('data-sim');
+                state.simulationMode = mode;
+
+                if (mode === 'auto') {
+                    fetchBlumenauWeather();
+                    return;
+                }
+
+                const presets = {
+                    sunny: { temp: 30, conditionText: 'SOL', visualType: 'sunny' },
+                    cloudy: { temp: 23, conditionText: 'NUBLADO', visualType: 'cloudy' },
+                    light_rain: { temp: 20, conditionText: 'CHUVA FRACA', visualType: 'light_rain' },
+                    heavy_rain: { temp: 18, conditionText: 'CHUVA FORTE', visualType: 'heavy_rain' },
+                    night: { temp: 19, conditionText: 'NOITE LIMPA', visualType: 'night' }
+                };
+
+                if (presets[mode]) {
+                    state.weather = { ...presets[mode] };
+                    updateWeatherUI();
+                    switchScreen('weather');
+                }
+            });
+        });
+
+        /**
+         * INICIALIZAÇÃO
+         */
+        window.onload = function () {
+            loadCachedWeather();
+            updateClock();
+            fetchBlumenauWeather();
+
+            setInterval(updateClock, 1000);
+            setInterval(fetchBlumenauWeather, CONFIG.weatherRefreshMs);
+
+            state.lastSwitchTime = performance.now();
+            requestAnimationFrame(mainLoop);
+        };
+    </script>
+</body>
+</html>
